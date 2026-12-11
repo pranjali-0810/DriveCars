@@ -113,7 +113,8 @@ def save(db, obj):
 
 Limit = Query(20, ge=1, le=100); Offset = Query(0, ge=0)
 def page(db, q, model, limit, offset):
-    return db.scalars(q.order_by(model.id).limit(limit).offset(offset)).all()
+    rows = db.scalars(q.order_by(model.id).limit(limit).offset(offset)).all()
+    return list(rows) if rows else []
 
 @app.post("/auth/register", status_code=201, response_model=UserOut)
 def register(b: Register, db=Depends(get_db)):
@@ -147,7 +148,8 @@ def cars(start_date: date | None = None, end_date: date | None = None, category_
     q = svc.available_cars(start_date, end_date) if start_date else select(Car)
     if category_id: q = q.where(Car.category_id == category_id)
     if max_price is not None: q = q.where(Car.daily_rate <= max_price)
-    return page(db, q, Car, limit, offset)
+    result = page(db, q, Car, limit, offset)
+    return result or []
 
 @app.post("/cars", status_code=201, response_model=CarOut, dependencies=[Depends(admin)])
 def add_car(b: CarIn, db=Depends(get_db)): return save(db, Car(**b.model_dump()))
