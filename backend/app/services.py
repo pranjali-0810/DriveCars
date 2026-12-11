@@ -71,6 +71,8 @@ def schedule_maintenance(db, car_id, start, end, note):
     lock_car(db, car_id)
     if db.scalar(select(_clash(Reservation, car_id, start, end))):
         raise DomainError(409, "has_reservations", "Active reservations exist in this period")
+    if db.scalar(select(_clash(Maintenance, car_id, start, end))):
+        raise DomainError(409, "has_maintenance", "Maintenance already scheduled in this period")
     m = Maintenance(car_id=car_id, start_date=start, end_date=end, note=note)
     db.add(m)
     db.commit()
