@@ -149,11 +149,13 @@ def list_maint(limit: int = Limit, offset: int = Offset, db=Depends(get_db)):
     return page(db, select(Maintenance), Maintenance, limit, offset)
 
 @app.post("/maintenance", status_code=201, response_model=MaintOut, dependencies=[Depends(admin)])
-def add_maint(b: MaintIn, db=Depends(get_db)): return svc.schedule_maintenance(db, **b.model_dump())
+def add_maint(b: MaintIn, db=Depends(get_db)):
+    return svc.schedule_maintenance(db, b.car_id, b.start_date, b.end_date, b.note)
 
 @app.post("/reservations", status_code=201, response_model=ResOut)
 def reserve(b: Period, u=Depends(customer), db=Depends(get_db)):
-    return svc.book(db, u.id, **b.model_dump())
+    return svc.book(db, u.id, b.car_id, b.start_date, b.end_date)
+    return svc.book(db, u.id, b.car_id, b.start_date, b.end_date)
 
 @app.get("/reservations", response_model=list[ResOut])
 def reservations(upcoming: bool = False, limit: int = Limit, offset: int = Offset,
