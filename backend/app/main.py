@@ -53,7 +53,7 @@ def invalid(_, e):  # never echo input (may contain passwords)
 
 @app.exception_handler(Exception)
 def crash(request: Request, e):
-    logging.error("%s %s failed: %s", request.method, request.url.path, type(e).__name__)
+    logging.error("%s %s failed: %s: %s", request.method, request.url.path, type(e).__name__, e)
     return error(500, "server_error", "Something went wrong")
 
 class Out(BaseModel): model_config = ConfigDict(from_attributes=True)
@@ -144,3 +144,52 @@ def cars(start_date: date | None = None, end_date: date | None = None, category_
     if (start_date is None) != (end_date is None):
         raise DomainError(422, "invalid_dates", "Give both dates or neither")
     if start_date: svc.check_dates(start_date, end_date)
+    q = svc.available_cars(start_date, end_date) if start_date else select(Car)
+    if category_id: q = q.where(Car.category_id == category_id)
+    if max_price is not None: q = q.where(Car.daily_rate <= max_price)
+    return page(db, q, Car, limit, offset)
+
+@app.post("/cars", status_code=201, response_model=CarOut, dependencies=[Depends(admin)])
+def add_car(b: CarIn, db=Depends(get_db)): return save(db, Car(**b.model_dump()))
+
+@app.patch("/cars/{car_id}", response_model=CarOut)
+def edit_car(car_id: int, b: CarPatch, u=Depends(staff), db=Depends(get_db)):
+    changes = b.model_dump(exclude_none=True)
+    if u.role == "staff" and set(changes) - {"status"}:
+        raise DomainError(403, "forbidden", "Staff may only change status")
+    car = svc.lock_car(db, car_id)
+    for k, v in changes.items(): setattr(car, k, v)
+    return save(db, car)
+
+@app.get("/maintenance", response_model=list[MaintOut], dependencies=[Depends(staff)])
+def list_maint(limit: int = Limit, offset: int = Offset, db=Depends(get_db)):
+    return page(db, select(Maintenance), Maintenance, limit, offset)
+
+@app.post("/maintenance", status_code=201, response_model=MaintOut, dependencies=[Depends(admin)])
+def add_maint(b: MaintIn, db=Depends(get_db)):
+    return svc.schedule_maintenance(db, b.car_id, b.start_date, b.end_date, b.note)
+
+@app.post("/reservations", status_code=201, response_model=ResOut)
+def reserve(b: Period, u=Depends(customer), db=Depends(get_db)):
+    return svc.book(db, u.id, b.car_id, b.start_date, b.end_date)
+
+@app.get("/reservations", response_model=list[ResOut])
+def reservations(upcoming: bool = False, limit: int = Limit, offset: int = Offset,
+                 u=Depends(current_user), db=Depends(get_db)):
+    q = select(Reservation)
+    if u.role == "customer": q = q.where(Reservation.user_id == u.id)
+    if upcoming: q = q.where(Reservation.end_date > date.today(), Reservation.status == "active")
+    return page(db, q, Reservation, limit, offset)
+
+def owned(db, rid, u):
+    r = db.get(Reservation, rid, with_for_update=True)
+    if not r or (u.role == "customer" and r.user_id != u.id):
+        raise DomainError(404, "not_found", "Reservation not found")
+    return r
+
+@app.get("/reservations/{rid}", response_model=ResOut)
+def reservation(rid: int, u=Depends(current_user), db=Depends(get_db)): return owned(db, rid, u)
+
+@app.post("/reservations/{rid}/cancel", response_model=ResOut)
+def cancel(rid: int, u=Depends(role("customer", "admin")), db=Depends(get_db)):
+    return svc.cancel(db, u, owned(db, rid, u))
