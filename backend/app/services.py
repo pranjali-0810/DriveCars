@@ -2,7 +2,7 @@
 from datetime import date
 from sqlalchemy import select, exists
 from sqlalchemy.exc import IntegrityError
-from .models import Car, Reservation, Maintenance
+from .models import Car, Reservation, Maintenance, Fine
 
 class DomainError(Exception):
     def __init__(self, status, code, message):
@@ -71,9 +71,30 @@ def schedule_maintenance(db, car_id, start, end, note):
     lock_car(db, car_id)
     if db.scalar(select(_clash(Reservation, car_id, start, end))):
         raise DomainError(409, "has_reservations", "Active reservations exist in this period")
-    if db.scalar(select(_clash(Maintenance, car_id, start, end))):
-        raise DomainError(409, "has_maintenance", "Maintenance already scheduled in this period")
     m = Maintenance(car_id=car_id, start_date=start, end_date=end, note=note)
     db.add(m)
     db.commit()
     return m
+
+def issue_fine(db, reservation_id, amount, reason, note):
+    r = db.get(Reservation, reservation_id)
+    if not r:
+        raise DomainError(404, "not_found", "Reservation not found")
+    if r.status != "active" or r.start_date > date.today():
+        raise DomainError(409, "fine_not_allowed", "Fines need an active rental that has already started")
+    fine = Fine(reservation_id=reservation_id, amount=amount, reason=reason, note=note)
+    db.add(fine)
+    db.commit()
+    return fine
+
+def settle_fine(db, fine_id, new_status, user):
+    fine = db.get(Fine, fine_id, with_for_update=True)
+    if not fine:
+        raise DomainError(404, "not_found", "Fine not found")
+    if new_status == "waived" and user.role != "admin":
+        raise DomainError(403, "forbidden", "Only an admin can waive a fine")
+    if fine.status != "unpaid":
+        raise DomainError(409, "already_settled", "This fine is already settled")
+    fine.status = new_status
+    db.commit()
+    return fine

@@ -73,9 +73,12 @@ Errors are `{"error":{"code","message"}}` (401, 403, 404, 409, 422, 500). Reques
 | POST /reservations | customer | 404, 409, 422 |
 | GET /reservations, /reservations/{id} | owner, staff, admin | 401, 404 |
 | POST /reservations/{id}/cancel | owner, admin | 404, 409 |
+| POST /fines | staff, admin | issue a fine on a started, active rental; 403, 404, 409, 422 |
+| GET /fines | customer (own), staff, admin | optional `status` filter |
+| PATCH /fines/{id} | staff, admin (waive: admin only) | mark paid or waived; 403, 404, 409 |
 
 ## Assumptions (get mentor approval)
-Rental period is [start, end). Cancellation closes on the start date. Server's local date is "today". Staff can view bookings and change car status only. Rates are per car. Payments are omitted (optional).
+Rental period is [start, end). Cancellation closes on the start date. Server's local date is "today". Staff can view bookings and change car status only. Rates are per car. Payments are omitted (optional); a fine is marked paid by staff, with no online payment. Fines can be issued only on active reservations whose start date has arrived, and a settled fine cannot be changed.
 
 ## Known limitations
 No token revocation or login rate limit. Maintenance and categories cannot be edited or deleted. Out-of-service does not cancel existing bookings. Search speed is not yet measured.

@@ -20,26 +20,9 @@ from .services import DomainError
 SECRET = os.environ["JWT_SECRET"]
 if len(SECRET) < 32:
     raise RuntimeError("JWT_SECRET must be at least 32 characters")
-
-allowed_origins = [
-    "https://drive-cars.vercel.app",
-    "http://localhost:5173",
-    "http://localhost:3000",
-]
-if extra_origin := os.getenv("FRONTEND_ORIGIN"):
-    for origin in extra_origin.split(","):
-        cleaned = origin.strip()
-        if cleaned and cleaned not in allowed_origins:
-            allowed_origins.append(cleaned)
-
 app = FastAPI(title="DriveEasy Rentals")
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=allowed_origins,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+app.add_middleware(CORSMiddleware, allow_origins=[os.getenv("FRONTEND_ORIGIN", "http://localhost:5173")],
+                   allow_methods=["GET", "POST", "PATCH"], allow_headers=["Authorization", "Content-Type"])
 
 def error(status, code, message):
     return JSONResponse({"error": {"code": code, "message": message}}, status)
@@ -53,7 +36,7 @@ def invalid(_, e):  # never echo input (may contain passwords)
 
 @app.exception_handler(Exception)
 def crash(request: Request, e):
-    logging.error("%s %s failed: %s: %s", request.method, request.url.path, type(e).__name__, e)
+    logging.error("%s %s failed: %s", request.method, request.url.path, type(e).__name__)
     return error(500, "server_error", "Something went wrong")
 
 class Out(BaseModel): model_config = ConfigDict(from_attributes=True)
@@ -113,8 +96,7 @@ def save(db, obj):
 
 Limit = Query(20, ge=1, le=100); Offset = Query(0, ge=0)
 def page(db, q, model, limit, offset):
-    rows = db.scalars(q.order_by(model.id).limit(limit).offset(offset)).all()
-    return list(rows) if rows else []
+    return db.scalars(q.order_by(model.id).limit(limit).offset(offset)).all()
 
 @app.post("/auth/register", status_code=201, response_model=UserOut)
 def register(b: Register, db=Depends(get_db)):
@@ -148,8 +130,7 @@ def cars(start_date: date | None = None, end_date: date | None = None, category_
     q = svc.available_cars(start_date, end_date) if start_date else select(Car)
     if category_id: q = q.where(Car.category_id == category_id)
     if max_price is not None: q = q.where(Car.daily_rate <= max_price)
-    result = page(db, q, Car, limit, offset)
-    return result or []
+    return page(db, q, Car, limit, offset)
 
 @app.post("/cars", status_code=201, response_model=CarOut, dependencies=[Depends(admin)])
 def add_car(b: CarIn, db=Depends(get_db)): return save(db, Car(**b.model_dump()))
@@ -168,12 +149,11 @@ def list_maint(limit: int = Limit, offset: int = Offset, db=Depends(get_db)):
     return page(db, select(Maintenance), Maintenance, limit, offset)
 
 @app.post("/maintenance", status_code=201, response_model=MaintOut, dependencies=[Depends(admin)])
-def add_maint(b: MaintIn, db=Depends(get_db)):
-    return svc.schedule_maintenance(db, b.car_id, b.start_date, b.end_date, b.note)
+def add_maint(b: MaintIn, db=Depends(get_db)): return svc.schedule_maintenance(db, **b.model_dump())
 
 @app.post("/reservations", status_code=201, response_model=ResOut)
 def reserve(b: Period, u=Depends(customer), db=Depends(get_db)):
-    return svc.book(db, u.id, b.car_id, b.start_date, b.end_date)
+    return svc.book(db, u.id, **b.model_dump())
 
 @app.get("/reservations", response_model=list[ResOut])
 def reservations(upcoming: bool = False, limit: int = Limit, offset: int = Offset,
@@ -195,3 +175,27 @@ def reservation(rid: int, u=Depends(current_user), db=Depends(get_db)): return o
 @app.post("/reservations/{rid}/cancel", response_model=ResOut)
 def cancel(rid: int, u=Depends(role("customer", "admin")), db=Depends(get_db)):
     return svc.cancel(db, u, owned(db, rid, u))
+
+class FineIn(BaseModel):
+    reservation_id: int
+    amount: Decimal = Field(gt=0, max_digits=10, decimal_places=2)
+    reason: Literal["late_return", "damage", "cleaning", "other"]
+    note: str = Field("", max_length=200)
+class FinePatch(BaseModel): status: Literal["paid", "waived"]
+class FineOut(Out, FineIn): id: int; status: str; issued_on: date
+
+@app.post("/fines", status_code=201, response_model=FineOut, dependencies=[Depends(staff)])
+def add_fine(b: FineIn, db=Depends(get_db)): return svc.issue_fine(db, **b.model_dump())
+
+@app.get("/fines", response_model=list[FineOut])
+def fines(status: Literal["unpaid", "paid", "waived"] | None = None, limit: int = Limit,
+          offset: int = Offset, u=Depends(current_user), db=Depends(get_db)):
+    q = select(Fine)
+    if u.role == "customer":  # customers see only fines on their own reservations
+        q = q.join(Reservation, Reservation.id == Fine.reservation_id).where(Reservation.user_id == u.id)
+    if status: q = q.where(Fine.status == status)
+    return page(db, q, Fine, limit, offset)
+
+@app.patch("/fines/{fine_id}", response_model=FineOut)
+def settle(fine_id: int, b: FinePatch, u=Depends(staff), db=Depends(get_db)):
+    return svc.settle_fine(db, fine_id, b.status, u)

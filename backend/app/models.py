@@ -46,3 +46,13 @@ class Maintenance(Base):
     start_date: Mapped[date]
     end_date: Mapped[date]
     note: Mapped[str] = mapped_column(String(200), default="")
+
+class Fine(Base):
+    __tablename__ = "fines"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    reservation_id: Mapped[int] = mapped_column(ForeignKey("reservations.id"), index=True)
+    amount: Mapped[Decimal] = mapped_column(Numeric(10, 2))
+    reason: Mapped[str] = mapped_column(String(20))
+    note: Mapped[str] = mapped_column(String(200), default="")
+    status: Mapped[str] = mapped_column(String(10), default="unpaid")
+    issued_on: Mapped[date] = mapped_column(default=date.today)

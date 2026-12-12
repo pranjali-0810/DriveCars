@@ -88,7 +88,21 @@ function App() {
       </>} />
     </>}
 
+    {role && <>
+      <h2>{role === 'customer' ? 'My fines' : 'Fines'}</h2>
+      <List path="/fines" version={version} render={f => <>
+        <span>#{f.id}: reservation {f.reservation_id}, {f.reason.replace('_', ' ')}, ₹{f.amount}, {f.status}, issued {f.issued_on} {f.note}</span>
+        {role !== 'customer' && f.status === 'unpaid' && <>
+          <button onClick={() => run(() => api(`/fines/${f.id}`, { status: 'paid' }, 'PATCH'), 'Fine marked paid')}>Mark paid</button>
+          {role === 'admin' && <button onClick={() => run(() => api(`/fines/${f.id}`, { status: 'waived' }, 'PATCH'), 'Fine waived')}>Waive</button>}
+        </>}
+      </>} />
+    </>}
     {(role === 'admin' || role === 'staff') && <>
+      <h2>Issue a fine</h2>
+      <Form label="Issue fine" onSubmit={b => run(() => api('/fines', b), 'Fine issued')}
+        fields={[['reservation_id', 'Reservation ID', 'number'], ['amount', 'Amount', 'number'],
+          ['reason', 'late_return / damage / cleaning / other'], ['note', 'Note', 'text', true]]} />
       <h2>Update a car</h2>
       <Form label="Update car" onSubmit={({ id, ...b }) => run(() => api(`/cars/${id}`, b, 'PATCH'), 'Car updated')}
         fields={[['id', 'Car ID', 'number'], ['status', 'available / out_of_service', 'text', true],
